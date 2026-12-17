@@ -28,6 +28,40 @@ class ApiTest extends TestCase
             ->assertJson(['matches' => []]);
     }
 
+    public function test_matches_endpoint_caches_unfiltered_response()
+    {
+        $this->seedMatch();
+
+        $first = $this->getJson('/api/matches')->assertOk();
+
+        \DB::enableQueryLog();
+        $second = $this->getJson('/api/matches')->assertOk();
+
+        $this->assertCount(1, \DB::getQueryLog(), 'Only the checksum query should run on a cache hit');
+        $this->assertSame($first->getContent(), $second->getContent());
+    }
+
+    public function test_matches_endpoint_reflects_direct_database_changes()
+    {
+        [$winnerId] = $this->seedMatch();
+        $this->getJson('/api/matches')->assertOk();
+
+        \DB::table('player_team')->where('player_id', $winnerId)->update(['injured' => 1]);
+        $this->assertTrue($this->getJson('/api/matches')->json('matches.0.team_a.0.injured'));
+
+        \DB::table('players')->where('id', $winnerId)->update(['last_name' => 'Renamed']);
+        $this->assertSame('W. Renamed', $this->getJson('/api/matches')->json('matches.0.team_a.0.name'));
+    }
+
+    public function test_matches_endpoint_does_not_serve_cached_response_to_filtered_requests()
+    {
+        $this->seedMatch();
+        $this->assertCount(1, $this->getJson('/api/matches')->json('matches'));
+
+        $to = Carbon::now()->subYear()->format('Y-m-d');
+        $this->assertCount(0, $this->getJson("/api/matches?from=2000-01-01&to={$to}")->json('matches'));
+    }
+
     public function test_venues_endpoint_returns_empty_array_with_no_data()
     {
         $this->getJson('/api/venues')
