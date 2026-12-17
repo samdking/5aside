@@ -9,6 +9,7 @@ use App\Queries\VenueQuery;
 use App\Queries\SeasonQuery;
 use App\Queries\SingleSeasonQuery;
 use App\Queries\AllSeasonsQuery;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DataController extends Controller
@@ -33,9 +34,40 @@ class DataController extends Controller
 
 	public function matches(Request $request)
 	{
-		return response()->json([
+		$build = fn() => json_encode([
 			'matches' => (new MatchQuery($request))->get()
-		]);
+		], JSON_THROW_ON_ERROR);
+
+		// Only the unfiltered list is cached, so arbitrary query strings can't
+		// fill up the cache store.
+		$json = empty($request->all()) ? $this->cachedMatches($build) : $build();
+
+		return JsonResponse::fromJsonString($json);
+	}
+
+	/**
+	 * Validate the cached JSON against a checksum of the tables it's built from
+	 * (a few ms), rather than clearing it on write, so that rows edited directly
+	 * in the database are picked up too. The TTL limits how long an old response
+	 * format can survive a deploy.
+	 */
+	protected function cachedMatches(callable $build)
+	{
+		$version = collect(\DB::select('CHECKSUM TABLE matches, teams, player_team, players, venues'))
+			->pluck('Checksum')
+			->implode('-');
+
+		$cached = \Cache::get('api.matches');
+
+		if ($cached && $cached['version'] === $version) {
+			return $cached['json'];
+		}
+
+		$json = $build();
+
+		\Cache::put('api.matches', compact('version', 'json'), now()->addHour());
+
+		return $json;
 	}
 
 	public function venues(Request $request)
