@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  *
  * Rows are append-only: amending a price expires the live row and inserts a
  * replacement (replaces_id), and deleting only expires it, so history is kept.
- * Only one live price may exist per start_date (unique live_start_date).
+ * Only one live price may exist per start_date (a unique functional index).
  */
 class MatchPrice extends Model
 {
@@ -25,7 +25,7 @@ class MatchPrice extends Model
 	 * Ids mean nothing to clients (prices are addressed by date), and live
 	 * prices are never expired; withHistory() shows what history needs.
 	 */
-	protected $hidden = ['id', 'replaces_id', 'live_start_date', 'deleted_at', 'deleted_by_id'];
+	protected $hidden = ['id', 'replaces_id', 'deleted_at', 'deleted_by_id'];
 
 	protected $casts = [
 		'id' => 'integer',

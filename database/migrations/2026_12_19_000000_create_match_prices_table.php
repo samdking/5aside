@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -26,16 +27,16 @@ return new class extends Migration
             $table->softDeletes();
             $table->unsignedInteger('deleted_by_id')->nullable();
 
-            // Equal to start_date for live rows, NULL once expired, so only
-            // one live price can exist per date (MySQL 5.7 has no partial indexes).
-            $table->date('live_start_date')
-                ->virtualAs('IF(deleted_at IS NULL, start_date, NULL)')
-                ->unique();
-
             $table->foreign('replaces_id')->references('id')->on('match_prices');
             $table->foreign('created_by_id')->references('id')->on('users');
             $table->foreign('deleted_by_id')->references('id')->on('users');
         });
+
+        // Only one live price per start date. MySQL has no partial indexes, so
+        // this functional index (MySQL 8.0.13+) indexes start_date for live rows
+        // and NULL for expired ones; a unique index allows any number of NULLs.
+        DB::statement('CREATE UNIQUE INDEX match_prices_live_start_date_unique
+            ON match_prices ((IF(deleted_at IS NULL, start_date, NULL)))');
     }
 
     public function down(): void

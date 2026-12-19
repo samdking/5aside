@@ -250,7 +250,6 @@ class PaymentsApiTest extends TestCase
             ->assertCreated()
             ->assertJson(['match_price' => ['price' => 500, 'start_date' => '2026-01-01', 'created_by_id' => $user->id]])
             ->assertJsonMissingPath('match_price.id')
-            ->assertJsonMissingPath('match_price.live_start_date')
             ->assertJsonMissingPath('match_price.deleted_at')
             ->assertJsonMissingPath('match_price.deleted_by_id');
 
@@ -307,7 +306,6 @@ class PaymentsApiTest extends TestCase
         $this->assertSame([550, '2026-02-01', $v2['id'], $bob->id, null, null],
             [$v3['price'], $v3['start_date'], $v3['replaces_id'], $v3['created_by_id'], $v3['deleted_by_id'], $v3['deleted_at']]);
 
-        $this->assertArrayNotHasKey('live_start_date', $v3);
         $this->assertSame(1, MatchPrice::count());
         $this->assertSame(3, MatchPrice::withTrashed()->count());
     }
