@@ -42,7 +42,9 @@ Route::group(['prefix' => 'api'], function() {
 	]], function() {
 		Route::post('payments', 'PaymentController@store');
 		Route::post('match-prices', 'MatchPriceController@store');
-		Route::patch('match-prices/{matchPrice}', 'MatchPriceController@update');
-		Route::delete('match-prices/{matchPrice}', 'MatchPriceController@destroy');
+		Route::patch('match-prices/{matchPrice:start_date}', 'MatchPriceController@update')
+			->where('matchPrice', '\d{4}-\d{2}-\d{2}');
+		Route::delete('match-prices/{matchPrice:start_date}', 'MatchPriceController@destroy')
+			->where('matchPrice', '\d{4}-\d{2}-\d{2}');
 	});
 });

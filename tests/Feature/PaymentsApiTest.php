@@ -64,8 +64,8 @@ class PaymentsApiTest extends TestCase
             ->assertUnauthorized()
             ->assertJson(['error' => 'Unauthenticated.']);
         $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-02-01'])->assertUnauthorized();
-        $this->patchJson("/api/match-prices/{$price->id}", ['price' => 600])->assertUnauthorized();
-        $this->deleteJson("/api/match-prices/{$price->id}")->assertUnauthorized();
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 600])->assertUnauthorized();
+        $this->deleteJson('/api/match-prices/2026-01-01')->assertUnauthorized();
 
         $this->assertSame(0, Payment::count());
         $this->assertSame(500, $price->fresh()->price);
@@ -197,30 +197,43 @@ class PaymentsApiTest extends TestCase
 
     // --- match prices -----------------------------------------------------
 
-    public function test_match_prices_can_be_listed_created_amended_and_deleted()
+    public function test_match_prices_can_be_listed_created_amended_and_deleted_by_start_date()
     {
         $this->actingAsApiUser();
 
-        $id = $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])
+        $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])
             ->assertCreated()
-            ->assertJson(['match_price' => ['price' => 500, 'start_date' => '2026-01-01']])
-            ->json('match_price.id');
+            ->assertJson(['match_price' => ['price' => 500, 'start_date' => '2026-01-01']]);
 
-        $this->patchJson("/api/match-prices/{$id}", ['price' => 550])
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 550])
             ->assertOk()
             ->assertJson(['match_price' => ['price' => 550, 'start_date' => '2026-01-01']]);
 
-        $this->patchJson("/api/match-prices/{$id}", ['start_date' => '2026-02-01'])
+        // Moving the start date moves the URL too.
+        $this->patchJson('/api/match-prices/2026-01-01', ['start_date' => '2026-02-01'])
             ->assertOk()
             ->assertJsonPath('match_price.start_date', '2026-02-01');
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 1])->assertNotFound();
 
         $this->getJson('/api/match-prices')
             ->assertOk()
-            ->assertJson(['match_prices' => [['id' => $id, 'price' => 550, 'start_date' => '2026-02-01']]]);
+            ->assertJson(['match_prices' => [['price' => 550, 'start_date' => '2026-02-01']]]);
 
-        $this->deleteJson("/api/match-prices/{$id}")->assertNoContent();
+        $this->deleteJson('/api/match-prices/2026-02-01')->assertNoContent();
         $this->assertSame(0, MatchPrice::count());
-        $this->deleteJson("/api/match-prices/{$id}")->assertNotFound();
+        $this->deleteJson('/api/match-prices/2026-02-01')->assertNotFound();
+    }
+
+    public function test_match_price_urls_need_a_yyyy_mm_dd_date()
+    {
+        $this->actingAsApiUser();
+        $price = MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
+
+        $this->patchJson("/api/match-prices/{$price->id}", ['price' => 1])->assertNotFound();
+        $this->deleteJson('/api/match-prices/01-01-2026')->assertNotFound();
+        $this->deleteJson('/api/match-prices/2026-13-45')->assertNotFound();
+
+        $this->assertSame(500, $price->fresh()->price);
     }
 
     public function test_match_price_validation()
@@ -234,8 +247,8 @@ class PaymentsApiTest extends TestCase
         $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])->assertJsonValidationErrors('start_date');
 
         // Amending a price may keep its own start date but not take another's.
-        $this->patchJson("/api/match-prices/{$existing->id}", ['price' => 450, 'start_date' => '2026-01-01'])->assertOk();
-        $this->patchJson("/api/match-prices/{$existing->id}", ['start_date' => '2026-06-01'])->assertJsonValidationErrors('start_date');
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 450, 'start_date' => '2026-01-01'])->assertOk();
+        $this->patchJson('/api/match-prices/2026-01-01', ['start_date' => '2026-06-01'])->assertJsonValidationErrors('start_date');
     }
 
     public function test_amending_a_price_changes_balances_retrospectively()
@@ -247,7 +260,7 @@ class PaymentsApiTest extends TestCase
 
         $this->assertSame(-500, $this->balance($player));
 
-        $this->patchJson("/api/match-prices/{$price->id}", ['price' => 400])->assertOk();
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 400])->assertOk();
 
         $this->assertSame(-400, $this->balance($player));
     }
