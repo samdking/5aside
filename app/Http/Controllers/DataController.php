@@ -9,25 +9,37 @@ use App\Queries\VenueQuery;
 use App\Queries\SeasonQuery;
 use App\Queries\SingleSeasonQuery;
 use App\Queries\AllSeasonsQuery;
+use App\Queries\BalanceQuery;
 use Illuminate\Http\Request;
 
 class DataController extends Controller
 {
-	public function player(Request $request)
+	public function player(Request $request, BalanceQuery $balances)
 	{
 		$request->short_form = true;
 
+		$player = (new SinglePlayerQuery($request))->get();
+
+		if ($player) {
+			$player->balance = $balances->forPlayer($player->id);
+		}
+
 		return response()->json([
-			'player' => (new SinglePlayerQuery($request))->get()
+			'player' => $player
 		]);
 	}
 
-	public function players(Request $request)
+	public function players(Request $request, BalanceQuery $balances)
 	{
 		$request->short_form = true;
 
+		$players = (new AllPlayersQuery($request))->get();
+		$playerBalances = $balances->get($players->pluck('id')->all());
+
 		return response()->json([
-			'players' => (new AllPlayersQuery($request))->get()
+			'players' => $players->each(function($player) use ($playerBalances) {
+				$player->balance = $playerBalances->get($player->id, 0);
+			})
 		]);
 	}
 

@@ -8,7 +8,8 @@
 		"php": "^8.2",
 		"laravel/framework": "^12.74",
 		"guzzlehttp/guzzle": "^7.5",
-		"spatie/laravel-html": "^3.5"
+		"spatie/laravel-html": "^3.5",
+		"laravel/sanctum": "^4.5"
 	},
 	"require-dev": {
 		"phpunit/phpunit": "^11.0",

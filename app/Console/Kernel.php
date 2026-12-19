@@ -13,6 +13,8 @@ class Kernel extends ConsoleKernel {
 	protected $commands = [
 		'App\Console\Commands\Inspire',
 		\App\Console\Commands\GenerateStreaks::class,
+		\App\Console\Commands\CreateApiToken::class,
+		\App\Console\Commands\CreateUser::class,
 	];
 
 	/**

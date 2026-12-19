@@ -58,6 +58,14 @@ class Handler extends ExceptionHandler {
 	}
 
 	/**
+	 * API routes always answer in JSON, whatever the Accept header says.
+	 */
+	protected function shouldReturnJson($request, Throwable $e)
+	{
+		return $request->is('api/*') || parent::shouldReturnJson($request, $e);
+	}
+
+	/**
 	 * Convert an authentication exception into an unauthenticated response.
 	 *
 	 * @param  \Illuminate\Http\Request  $request
@@ -66,7 +74,7 @@ class Handler extends ExceptionHandler {
 	 */
 	protected function unauthenticated($request, AuthenticationException $exception)
 	{
-		if ($request->expectsJson()) {
+		if ($this->shouldReturnJson($request, $exception)) {
 			return response()->json(['error' => 'Unauthenticated.'], 401);
 		}
 
