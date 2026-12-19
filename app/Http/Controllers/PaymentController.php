@@ -16,7 +16,9 @@ class PaymentController extends Controller
 			'date' => 'sometimes|date_format:Y-m-d',
 		]);
 
-		$payment = Payment::create($data + ['date' => today()->toDateString()]);
+		$payment = new Payment($data + ['date' => today()->toDateString()]);
+		$payment->created_by_id = $request->user()->id;
+		$payment->save();
 
 		return response()->json([
 			'payment' => $payment,

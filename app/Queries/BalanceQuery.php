@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  * Player balances in pence: payments minus the cost of every appearance.
  *
  * Every appearance is charged (void matches and injured players included) at
- * the match price with the latest start_date on or before the match date.
+ * the live match price with the latest start_date on or before the match date.
  */
 class BalanceQuery
 {
@@ -25,6 +25,7 @@ class BalanceQuery
 			->selectRaw('player_team.player_id, -SUM(COALESCE((
 				SELECT match_prices.price FROM match_prices
 				WHERE match_prices.start_date <= matches.date
+				AND match_prices.deleted_at IS NULL
 				ORDER BY match_prices.start_date DESC LIMIT 1
 			), 0)) AS amount')
 			->groupBy('player_team.player_id');

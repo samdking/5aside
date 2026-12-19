@@ -23,13 +23,16 @@ class PaymentsApiTest extends TestCase
         parent::tearDown();
     }
 
-    private function actingAsApiUser(): void
+    private function actingAsApiUser(): User
     {
-        Sanctum::actingAs(User::create([
+        $user = User::create([
             'name' => 'Admin',
             'email' => 'admin@example.com',
             'password' => bcrypt('secret'),
-        ]));
+        ]);
+        Sanctum::actingAs($user);
+
+        return $user;
     }
 
     /** One player in one match on $date, optionally void/short/injured. */
@@ -169,6 +172,23 @@ class PaymentsApiTest extends TestCase
         $this->post('/api/payments', [])->assertStatus(422)->assertJsonValidationErrors('player_id');
     }
 
+    public function test_payments_record_who_created_them()
+    {
+        $user = $this->actingAsApiUser();
+        $player = Player::factory()->create();
+
+        $payment = $this->postJson('/api/payments', ['player_id' => $player->id, 'amount' => 500])
+            ->assertCreated()
+            ->assertJsonPath('payment.created_by_id', $user->id)
+            ->assertJsonMissingPath('payment.created_by')
+            ->assertJsonMissingPath('payment.updated_at')
+            ->json('payment');
+
+        // Payments keep their id: they have no natural key, so it's the receipt reference.
+        $this->assertIsInt($payment['id']);
+        $this->assertTrue(Payment::first()->createdBy->is($user));
+    }
+
     // --- balances ---------------------------------------------------------
 
     public function test_matches_before_any_price_are_free()
@@ -224,11 +244,15 @@ class PaymentsApiTest extends TestCase
 
     public function test_match_prices_can_be_listed_created_amended_and_deleted_by_start_date()
     {
-        $this->actingAsApiUser();
+        $user = $this->actingAsApiUser();
 
         $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])
             ->assertCreated()
-            ->assertJson(['match_price' => ['price' => 500, 'start_date' => '2026-01-01']]);
+            ->assertJson(['match_price' => ['price' => 500, 'start_date' => '2026-01-01', 'created_by_id' => $user->id]])
+            ->assertJsonMissingPath('match_price.id')
+            ->assertJsonMissingPath('match_price.live_start_date')
+            ->assertJsonMissingPath('match_price.deleted_at')
+            ->assertJsonMissingPath('match_price.deleted_by_id');
 
         $this->patchJson('/api/match-prices/2026-01-01', ['price' => 550])
             ->assertOk()
@@ -242,11 +266,105 @@ class PaymentsApiTest extends TestCase
 
         $this->getJson('/api/match-prices')
             ->assertOk()
-            ->assertJson(['match_prices' => [['price' => 550, 'start_date' => '2026-02-01']]]);
+            ->assertExactJson(['match_prices' => [[
+                'price' => 550,
+                'start_date' => '2026-02-01',
+                'created_by_id' => $user->id,
+                'created_at' => MatchPrice::first()->created_at->toJSON(),
+            ]]]);
 
         $this->deleteJson('/api/match-prices/2026-02-01')->assertNoContent();
-        $this->assertSame(0, MatchPrice::count());
+        $this->getJson('/api/match-prices')->assertExactJson(['match_prices' => []]);
         $this->deleteJson('/api/match-prices/2026-02-01')->assertNotFound();
+    }
+
+    public function test_amending_a_price_expires_the_old_version_and_keeps_its_history()
+    {
+        $alice = $this->actingAsApiUser();
+        $bob = User::create(['name' => 'Bob', 'email' => 'bob@example.com', 'password' => bcrypt('x')]);
+
+        $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])->assertCreated();
+
+        Sanctum::actingAs($bob);
+        $this->patchJson('/api/match-prices/2026-01-01', [
+            'price' => 550, 'created_by_id' => 999, 'deleted_by_id' => 999, 'replaces_id' => 999,
+        ])->assertOk();
+        $this->patchJson('/api/match-prices/2026-01-01', ['start_date' => '2026-02-01'])->assertOk();
+
+        $history = $this->getJson('/api/match-prices?with_history=1')->assertOk()->json('match_prices');
+
+        $this->assertCount(3, $history);
+        [$v1, $v2, $v3] = $history;
+
+        $this->assertSame([500, '2026-01-01', null, $alice->id, $bob->id],
+            [$v1['price'], $v1['start_date'], $v1['replaces_id'], $v1['created_by_id'], $v1['deleted_by_id']]);
+        $this->assertNotNull($v1['deleted_at']);
+
+        $this->assertSame([550, '2026-01-01', $v1['id'], $bob->id, $bob->id],
+            [$v2['price'], $v2['start_date'], $v2['replaces_id'], $v2['created_by_id'], $v2['deleted_by_id']]);
+        $this->assertNotNull($v2['deleted_at']);
+
+        $this->assertSame([550, '2026-02-01', $v2['id'], $bob->id, null, null],
+            [$v3['price'], $v3['start_date'], $v3['replaces_id'], $v3['created_by_id'], $v3['deleted_by_id'], $v3['deleted_at']]);
+
+        $this->assertArrayNotHasKey('live_start_date', $v3);
+        $this->assertSame(1, MatchPrice::count());
+        $this->assertSame(3, MatchPrice::withTrashed()->count());
+    }
+
+    public function test_an_unchanged_amendment_does_not_add_a_version()
+    {
+        $this->actingAsApiUser();
+        $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])->assertCreated();
+
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => 500, 'start_date' => '2026-01-01'])
+            ->assertOk()
+            ->assertJsonPath('match_price.price', 500);
+        $this->patchJson('/api/match-prices/2026-01-01', ['price' => '500'])->assertOk();
+
+        $this->assertSame(1, MatchPrice::withTrashed()->count());
+    }
+
+    public function test_deleting_a_price_keeps_it_in_history_and_frees_its_date()
+    {
+        $user = $this->actingAsApiUser();
+        $player = Player::factory()->create();
+        $this->appearance($player, '2026-02-01');
+        $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])->assertCreated();
+        $this->assertSame(-500, $this->balance($player));
+
+        $this->deleteJson('/api/match-prices/2026-01-01')->assertNoContent();
+
+        $this->assertSame(0, $this->balance($player));
+        $this->getJson('/api/match-prices?with_history=1')
+            ->assertJsonPath('match_prices.0.deleted_by_id', $user->id);
+
+        // The date can be used again by a new price.
+        $this->postJson('/api/match-prices', ['price' => 450, 'start_date' => '2026-01-01'])
+            ->assertCreated()
+            ->assertJsonPath('match_price.price', 450);
+        $this->assertSame(-450, $this->balance($player));
+    }
+
+    public function test_the_database_allows_only_one_live_price_per_date_and_one_replacement_per_price()
+    {
+        $old = MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
+
+        try {
+            MatchPrice::create(['price' => 600, 'start_date' => '2026-01-01']);
+            $this->fail('Two live prices were stored for one date.');
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+        }
+
+        $old->expire(User::create(['name' => 'A', 'email' => 'a@example.com', 'password' => 'x'])->id);
+        $first = new MatchPrice(['price' => 600, 'start_date' => '2026-01-01']);
+        $first->replaces_id = $old->id;
+        $first->save();
+
+        $second = new MatchPrice(['price' => 700, 'start_date' => '2026-03-01']);
+        $second->replaces_id = $old->id;
+        $this->expectException(\Illuminate\Database\UniqueConstraintViolationException::class);
+        $second->save();
     }
 
     public function test_match_price_urls_need_a_yyyy_mm_dd_date()
@@ -264,14 +382,14 @@ class PaymentsApiTest extends TestCase
     public function test_match_price_validation()
     {
         $this->actingAsApiUser();
-        $existing = MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
-        $other = MatchPrice::create(['price' => 600, 'start_date' => '2026-06-01']);
+        MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
+        MatchPrice::create(['price' => 600, 'start_date' => '2026-06-01']);
 
         $this->postJson('/api/match-prices', [])->assertJsonValidationErrors(['price', 'start_date']);
         $this->postJson('/api/match-prices', ['price' => -1, 'start_date' => '2026-03-01'])->assertJsonValidationErrors('price');
         $this->postJson('/api/match-prices', ['price' => 500, 'start_date' => '2026-01-01'])->assertJsonValidationErrors('start_date');
 
-        // Amending a price may keep its own start date but not take another's.
+        // Amending a price may keep its own start date but not take another live price's.
         $this->patchJson('/api/match-prices/2026-01-01', ['price' => 450, 'start_date' => '2026-01-01'])->assertOk();
         $this->patchJson('/api/match-prices/2026-01-01', ['start_date' => '2026-06-01'])->assertJsonValidationErrors('start_date');
     }
@@ -280,7 +398,7 @@ class PaymentsApiTest extends TestCase
     {
         $this->actingAsApiUser();
         $player = Player::factory()->create();
-        $price = MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
+        MatchPrice::create(['price' => 500, 'start_date' => '2026-01-01']);
         $this->appearance($player, '2026-02-01');
 
         $this->assertSame(-500, $this->balance($player));
