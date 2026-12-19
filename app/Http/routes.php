@@ -34,4 +34,15 @@ Route::group(['prefix' => 'api'], function() {
 	});
 	Route::get('matches', 'DataController@matches');
 	Route::get('venues', 'DataController@venues');
+	Route::get('match-prices', 'MatchPriceController@index');
+
+	Route::group(['middleware' => [
+		\Illuminate\Auth\Middleware\Authenticate::class . ':sanctum',
+		\Illuminate\Routing\Middleware\SubstituteBindings::class,
+	]], function() {
+		Route::post('payments', 'PaymentController@store');
+		Route::post('match-prices', 'MatchPriceController@store');
+		Route::patch('match-prices/{matchPrice}', 'MatchPriceController@update');
+		Route::delete('match-prices/{matchPrice}', 'MatchPriceController@destroy');
+	});
 });
