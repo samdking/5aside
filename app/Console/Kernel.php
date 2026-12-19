@@ -14,6 +14,7 @@ class Kernel extends ConsoleKernel {
 		'App\Console\Commands\Inspire',
 		\App\Console\Commands\GenerateStreaks::class,
 		\App\Console\Commands\CreateApiToken::class,
+		\App\Console\Commands\CreateUser::class,
 	];
 
 	/**

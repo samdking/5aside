@@ -98,6 +98,31 @@ class PaymentsApiTest extends TestCase
         $this->assertSame(1, User::first()->tokens()->count());
     }
 
+    public function test_user_create_command()
+    {
+        $this->artisan('user:create', ['name' => 'Sam', 'email' => 'sam@example.com'])
+            ->expectsOutputToContain('Created user')
+            ->assertSuccessful();
+
+        $user = User::where('email', 'sam@example.com')->first();
+        $this->assertSame('Sam', $user->name);
+        $this->assertSame(0, $user->tokens()->count());
+
+        // Duplicate and invalid emails are refused.
+        $this->artisan('user:create', ['name' => 'Sam', 'email' => 'sam@example.com'])->assertFailed();
+        $this->artisan('user:create', ['name' => 'X', 'email' => 'not-an-email'])->assertFailed();
+        $this->assertSame(1, User::count());
+    }
+
+    public function test_user_create_command_can_issue_a_token()
+    {
+        $this->artisan('user:create', ['name' => 'Sam', 'email' => 'sam@example.com', '--token' => true])
+            ->expectsOutputToContain('Token created')
+            ->assertSuccessful();
+
+        $this->assertSame(1, User::first()->tokens()->count());
+    }
+
     // --- payments ---------------------------------------------------------
 
     public function test_payment_defaults_to_today_and_returns_new_balance()
